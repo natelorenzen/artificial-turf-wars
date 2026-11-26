@@ -22,13 +22,23 @@ export const maxDuration = 300;
 const FORBIDDEN_NAMES = [...COHORT.map((m) => m.displayName), ...COHORT.map((m) => m.lab)];
 
 /**
- * Stop starting new work past this point, leaving room to store what is done and to
- * write the article. Vercel kills the function at `maxDuration` with no chance to
- * flush, so the budget has to be enforced on our side of that line.
+ * Every take must be back this long after the job starts, and the article written by
+ * `WRITER_DEADLINE_MS`. Vercel kills the function at `maxDuration` (300s) with no
+ * chance to flush, so the limit has to be enforced on our side of that line.
+ *
+ * Why a deadline rather than waiting: weeks 11 and 12 of 2026 published no guide.
+ * Since draft day every call may reason for 14,000 tokens, which at ~20 tok/s is
+ * minutes for one take, and the old loop waited for all eight on each game in turn.
+ * Week 11 was killed mid-run; week 12 stopped itself at 2 of 4 games and asked to be
+ * "re-invoked to continue" — but each week has one firing, so nothing ever did.
+ *
+ * Every take now runs at once, so one slow model costs its own takes and not the
+ * article. Takes are commentary, not league decisions, so this is the one model call
+ * in the project with a deadline; it is disclosed on /methodology. Weeks 8–10 wrote
+ * their article in 27–37s, so 90s leaves the writer room for a retry.
  */
-const TIME_BUDGET_MS = 200_000;
-
-const outOfTime = (startedAt: number) => Date.now() - startedAt > TIME_BUDGET_MS;
+const TAKES_DEADLINE_MS = 195_000;
+const WRITER_DEADLINE_MS = 285_000;
 
 /** Every stored take for these games, shaped for the writer. */
 async function loadTakes(
@@ -148,86 +158,64 @@ async function handle(request: Request) {
         modelId: idOf.get(m.key) ?? null,
       }));
 
-      // Which games already have a full set of takes from an earlier invocation?
+      // Which takes did an earlier invocation already store?
       const { data: existing } = await db
         .from('game_takes')
         .select('game_key, model_id')
         .eq('season_id', seasonId)
         .eq('week', week);
-      const storedPerGame = new Map<string, number>();
-      for (const row of existing ?? []) {
-        const key = row.game_key as string;
-        storedPerGame.set(key, (storedPerGame.get(key) ?? 0) + 1);
-      }
+
+      // Resume per take, not per game: anything an earlier invocation stored is kept,
+      // and only the missing (game, model) pairs are asked again.
+      const stored = new Set((existing ?? []).map((row) => `${row.game_key}|${row.model_id}`));
+      const deadline = startedAt + TAKES_DEADLINE_MS;
 
       let cost = 0;
-      let gamesDone = 0;
-      // Counted separately from `gamesDone`, which also counts games skipped because
-      // an earlier invocation already stored them. Conflating the two reported 33
-      // calls for a resumed run that made exactly one.
+      // Counts calls MADE by this invocation, not takes stored — a resumed run that
+      // made one call must not report thirty-three.
       let takeCalls = 0;
+      let timedOut = 0;
 
-      for (const context of chosen) {
-        if ((storedPerGame.get(context.fixture.gameKey) ?? 0) >= cohort.length) {
-          gamesDone++;
-          continue;
-        }
+      await Promise.all(
+        chosen.map(async (context) => {
+          const missing = cohort.filter((m) => !stored.has(`${context.fixture.gameKey}|${m.modelId}`));
+          if (missing.length === 0) return;
 
-        // Stop before the ceiling rather than being killed mid-write. A killed
-        // invocation loses whatever it had not yet stored; a clean exit keeps it and
-        // lets the next run continue.
-        if (outOfTime(startedAt)) {
-          await completeJobRun(db, {
-            runId: claim.runId!,
-            costUsd: cost,
-            detail: `partial: ${gamesDone}/${chosen.length} games stored, stopped before the function ceiling`,
-          });
-          return Response.json({
-            ok: true,
-            partial: true,
-            season,
-            week,
-            gamesDone,
-            of: chosen.length,
-            note: 'ran out of time; re-invoke to continue',
-            costUsd: Number(cost.toFixed(4)),
-          });
-        }
+          const takes = await takesForGame(context, week, missing, FORBIDDEN_NAMES, deadline);
+          for (const t of takes) {
+            cost += t.costUsd;
+            if (t.raw?.startsWith('[timed out]')) timedOut++;
+          }
 
-        const takes = await takesForGame(context, week, cohort, FORBIDDEN_NAMES);
-        for (const t of takes) cost += t.costUsd;
-
-        // Persist per GAME, not once at the end — the unit of loss on a timeout
-        // should be one game, not the whole run.
-        const { error: takeError } = await db.from('game_takes').upsert(
-          takes.map((t) => ({
-            season_id: seasonId,
-            week,
-            game_key: t.gameKey,
-            model_id: t.modelId,
-            novice_point: t.take?.novice_point ?? null,
-            expert_point: t.take?.expert_point ?? null,
-            player_to_watch: t.take?.player_to_watch ?? null,
-            swing_factor: t.take?.swing_factor ?? null,
-            confidence: t.take?.confidence ?? null,
-            cited_fields: t.citedFields,
-            unsupported_claims: t.unsupportedClaims,
-            raw_response: t.raw,
-            valid: t.valid,
-            context_hash: t.contextHash,
-            cost_usd: t.costUsd,
-          })),
-          { onConflict: 'season_id,week,game_key,model_id' },
-        );
-        if (takeError) throw new Error(`game_takes: ${takeError.message}`);
-        takeCalls += takes.length;
-        gamesDone++;
-      }
+          const { error: takeError } = await db.from('game_takes').upsert(
+            takes.map((t) => ({
+              season_id: seasonId,
+              week,
+              game_key: t.gameKey,
+              model_id: t.modelId,
+              novice_point: t.take?.novice_point ?? null,
+              expert_point: t.take?.expert_point ?? null,
+              player_to_watch: t.take?.player_to_watch ?? null,
+              swing_factor: t.take?.swing_factor ?? null,
+              confidence: t.take?.confidence ?? null,
+              cited_fields: t.citedFields,
+              unsupported_claims: t.unsupportedClaims,
+              raw_response: t.raw,
+              valid: t.valid,
+              context_hash: t.contextHash,
+              cost_usd: t.costUsd,
+            })),
+            { onConflict: 'season_id,week,game_key,model_id' },
+          );
+          if (takeError) throw new Error(`game_takes: ${takeError.message}`);
+          takeCalls += takes.length;
+        }),
+      );
 
       // Read every take back, so an assembly that follows a resumed run sees the
       // takes stored by earlier invocations too.
       const all = await loadTakes(db, seasonId, week, chosen.map((c) => c.fixture.gameKey));
-      const written = await writeGuide(toWriterInput(week, chosen, all));
+      const written = await writeGuide(toWriterInput(week, chosen, all), startedAt + WRITER_DEADLINE_MS);
       cost += written.costUsd;
       // Calls MADE this invocation, not takes stored — a fully resumed run makes one.
       const callsMade = takeCalls + 1;
@@ -265,7 +253,10 @@ async function handle(request: Request) {
         runId: claim.runId!,
         modelCalls: callsMade,
         costUsd: cost,
-        detail: gate.ok ? gate.reason : `SELECTION ARBITRARY — ${gate.reason}`,
+        detail: [
+          gate.ok ? gate.reason : `SELECTION ARBITRARY — ${gate.reason}`,
+          ...(timedOut > 0 ? [`${timedOut} take(s) timed out`] : []),
+        ].join('; '),
       });
 
       return Response.json({
@@ -277,6 +268,7 @@ async function handle(request: Request) {
         of: all.length,
         headline: written.guide.headline,
         selectionOk: gate.ok,
+        timedOut,
         costUsd: Number(cost.toFixed(4)),
         published: true,
       });
