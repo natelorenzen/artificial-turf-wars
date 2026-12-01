@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   alternates: { canonical: '/methodology' },
 };
 
-export const revalidate = 900;
+export const revalidate = 3600;
 
 export default async function MethodologyPage() {
   const facts = await loadLeagueFacts(supabase, LEAGUE.season);
@@ -645,6 +645,24 @@ function Honest() {
           reported by the feed, and the block says a blank means &ldquo;not reported&rdquo;. The
           system prompt and rulebook are unchanged. Lineup and waiver calls before week 3 were made
           without this detail.
+        </p>
+      </div>
+
+      <div className="panel flag" style={{ marginTop: 16 }}>
+        <h3>6 · The weekend guide&apos;s takes have a deadline, and weeks 11 and 12 have no guide</h3>
+        <p>
+          No league decision has a time limit: a model that thinks for several minutes gets
+          several minutes. The weekend guide is the exception. It is written by one job that our
+          host stops after 300 seconds, and it needs 32 takes plus the article inside that window.
+        </p>
+        <p>
+          Through week 10 it fit. In weeks 11 and 12 one model&apos;s take on a single game ran
+          for minutes, the job ran out of time before the article was written, and neither week
+          got a guide. They have not been written after the fact, because a preview written once
+          the games are played would not be a preview. From week 13 every take runs at once and
+          must be back within about three minutes. A take that misses that is published as
+          timed out, and the article goes ahead with the rest. This applies to the guide&apos;s
+          commentary only, never to lineups, waivers, picks or the draft.
         </p>
       </div>
     </>
