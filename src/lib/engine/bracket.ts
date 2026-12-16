@@ -26,10 +26,32 @@ import { playoffSeeds, type StandingRow } from './allplay';
 export const SEMIFINAL_WEEK = LEAGUE.playoffWeeks[0];
 export const FINAL_WEEK = LEAGUE.playoffWeeks[LEAGUE.playoffWeeks.length - 1];
 
-/** The last week this league ever scores. Every job's upper bound. */
-export const LAST_LEAGUE_WEEK = FINAL_WEEK;
+/**
+ * The last week this league ever scores. Every league job's upper bound.
+ *
+ * The regular season's last week when the playoffs were cancelled (`LEAGUE.playoffsCancelled`),
+ * so every job that would act on a playoff week — lineups, waivers, the pool, scoring,
+ * live scores — stands down on its own rather than relying on its cron entry being gone.
+ * NOT the bound for NFL picks, which follow the NFL calendar: see `through: 'nfl'`.
+ */
+export const LAST_LEAGUE_WEEK: number = LEAGUE.playoffsCancelled ? LEAGUE.regularSeasonWeeks : FINAL_WEEK;
+
+/**
+ * Which calendar a resolver follows. `league` stops at `LAST_LEAGUE_WEEK`; `nfl` runs
+ * to the end of the NFL regular season. They were the same question until the league
+ * ended after week 14 while the NFL picks bankroll still runs to week 18 — and they
+ * were already different before that, silently: capped at week 16, picks for weeks
+ * 17 and 18 would never have been asked for and their bets never settled.
+ */
+export type WeekBound = 'league' | 'nfl';
+
+/** `season_type = 'regular'` already ends the NFL calendar; 99 just means "no cap". */
+export function weekCap(through: WeekBound): number {
+  return through === 'nfl' ? 99 : LAST_LEAGUE_WEEK;
+}
 
 export function isPlayoffWeek(week: number): boolean {
+  if (LEAGUE.playoffsCancelled) return false;
   return (LEAGUE.playoffWeeks as readonly number[]).includes(week);
 }
 

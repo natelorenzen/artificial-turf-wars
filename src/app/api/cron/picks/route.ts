@@ -31,7 +31,9 @@ export async function GET(request: Request) {
     const season = Number(process.env.SEASON_YEAR ?? LEAGUE.season);
     const seasonId = await seasonIdFor(db, season);
 
-    const upcoming = await resolveUpcomingWeek(db, season);
+    // The NFL calendar, not the league's: the bankroll runs to the last NFL regular-season
+    // week whatever week the league stopped at.
+    const upcoming = await resolveUpcomingWeek(db, season, { through: 'nfl' });
     if (!upcoming.ok) {
       return Response.json({ ok: true, skipped: upcoming.reason, season });
     }

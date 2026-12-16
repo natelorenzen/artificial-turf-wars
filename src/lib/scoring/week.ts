@@ -24,7 +24,7 @@ import {
   type LineupPlayer,
 } from '@/lib/engine/lineup';
 import { allPlayWeek, h2hWeek, rankStandings, type StandingRow } from '@/lib/engine/allplay';
-import { isPlayoffWeek, LAST_LEAGUE_WEEK } from '@/lib/engine/bracket';
+import { isPlayoffWeek, LAST_LEAGUE_WEEK, weekCap, type WeekBound } from '@/lib/engine/bracket';
 
 export type ScoreStatus = 'provisional' | 'final';
 
@@ -575,6 +575,27 @@ export function completedWeek(kickoffs: WeekKickoff[], now: Date): number | null
 }
 
 /**
+ * After the league's last week, the scoring jobs keep running for one reason: the NFL
+ * picks are graded, and their bets settled, from each defence's `pts_allow` in
+ * `player_stats`, and nothing else writes those rows. So for an NFL week past
+ * `LAST_LEAGUE_WEEK` the job ingests the week's stats — provisional Tuesday, final
+ * with its correction diff Thursday — and scores no lineup, because none was set.
+ *
+ * Returns null while the latest finished NFL week is still a league week, which is the
+ * signal to score it the ordinary way.
+ */
+export async function ingestNflOnlyWeek(
+  db: SupabaseClient,
+  season: number,
+  status: ScoreStatus,
+  now = new Date(),
+): Promise<{ week: number; ingest: Awaited<ReturnType<typeof ingestWeeklyStats>> } | null> {
+  const nflWeek = await resolveScoringWeek(db, season, now, 'nfl');
+  if (nflWeek === null || nflWeek <= LAST_LEAGUE_WEEK) return null;
+  return { week: nflWeek, ingest: await ingestWeeklyStats(season, nflWeek, status, db) };
+}
+
+/**
  * Which week a scoring job should operate on.
  *
  * Derived from the ingested schedule, not from date arithmetic against a hardcoded
@@ -596,13 +617,15 @@ export async function resolveScoringWeek(
   db: SupabaseClient,
   season: number,
   now = new Date(),
+  /** `nfl` for the picks: game results are needed through NFL week 18. See `WeekBound`. */
+  through: WeekBound = 'league',
 ): Promise<number | null> {
   const { data, error } = await db
     .from('nfl_games')
     .select('week, kickoff_at')
     .eq('season', season)
     .eq('season_type', 'regular')
-    .lte('week', LAST_LEAGUE_WEEK);
+    .lte('week', weekCap(through));
   if (error) throw new Error(`nfl_games: ${error.message}`);
 
   return completedWeek(

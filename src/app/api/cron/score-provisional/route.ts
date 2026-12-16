@@ -1,6 +1,6 @@
 import { assertCronAuth, cronErrorResponse } from '@/lib/cron/guard';
 import { supabaseServer } from '@/lib/supabase-server';
-import { resolveScoringWeek, scoreWeek, seasonIdFor } from '@/lib/scoring/week';
+import { ingestNflOnlyWeek, resolveScoringWeek, scoreWeek, seasonIdFor } from '@/lib/scoring/week';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -22,6 +22,20 @@ export async function GET(request: Request) {
 
     const db = supabaseServer();
     const season = Number(process.env.SEASON_YEAR ?? '2026');
+    // Past the league's last week: stats only, for the NFL picks. See `ingestNflOnlyWeek`.
+    const nflOnly = await ingestNflOnlyWeek(db, season, 'provisional');
+    if (nflOnly) {
+      return Response.json({
+        ok: true,
+        season,
+        week: nflOnly.week,
+        status: 'provisional',
+        statsOnly: 'the league has ended; ingested for the NFL picks, no lineups scored',
+        statLines: nflOnly.ingest.scored,
+        corrections: nflOnly.ingest.corrections,
+      });
+    }
+
     const week = await resolveScoringWeek(db, season);
 
     if (week === null) {

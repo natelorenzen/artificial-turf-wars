@@ -369,9 +369,16 @@ export async function loadSeasonSnapshot(
     rankingBasis: RANKING_BASIS,
     playoffSpots: LEAGUE.playoffTeams,
     table,
-    // Null until the final has been scored, which is the only moment it becomes true.
-    champion:
-      asOfWeek !== undefined && asOfWeek < FINAL_WEEK ? null : ((await loadPlayoffView(id, FINAL_WEEK))?.champion ?? null),
+    champion: LEAGUE.playoffsCancelled
+      ? // The season ended after the regular season (see `LEAGUE.playoffsCancelled`): the
+        // table leader once week 14 is scored, and nobody if the top spot is shared.
+        throughWeek >= LEAGUE.regularSeasonWeeks && table[0] && !table[0].coRanked
+        ? table[0].model
+        : null
+      : // Null until the final has been scored, which is the only moment it becomes true.
+        asOfWeek !== undefined && asOfWeek < FINAL_WEEK
+        ? null
+        : ((await loadPlayoffView(id, FINAL_WEEK))?.champion ?? null),
   };
 }
 

@@ -33,11 +33,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { LAST_LEAGUE_WEEK } from '@/lib/engine/bracket';
 import { resolveScoringWeek } from '@/lib/scoring/week';
-import { resolveLiveWeek } from '@/lib/scoring/live';
 import {
   HOBBY_JITTER_HOURS,
-  LINEUP_FIRINGS,
-  WEEKEND_GUIDE_FIRINGS,
   PICKS_FIRINGS,
   resolveUpcomingWeek,
   type Firing,
@@ -113,25 +110,13 @@ export interface HealthReport {
  * an entry added to `vercel.json` and not here fails, and so does the reverse.
  */
 export const WATCHED: Record<string, string[]> = {
+  // The wind-down schedule (16 Dec 2026): the league ended after week 14, so lineups,
+  // waivers, the column, the guide, live scores and the social queue were all taken
+  // off. What remains keeps the NFL picks running to the end of the NFL regular season.
   '/api/cron/ingest': ['0 10 * * *'],
   '/api/cron/score-provisional': ['0 14 * * 2'],
-  '/api/cron/wrap': ['0 15 * * 2'],
-  '/api/cron/waiver-bids': ['0 16 * * 2'],
-  '/api/cron/waiver-resolve': ['0 16 * * 3'],
   '/api/cron/score-final': ['0 15 * * 4'],
-  '/api/cron/lineups': ['0 16 * * 3', '0 16 * * 4'],
-  '/api/cron/weekend-guide': ['0 18 * * 3', '0 18 * * 4'],
   '/api/cron/picks': ['0 17 * * 3', '0 17 * * 4'],
-  '/api/cron/social': ['0 20 * * *'],
-  '/api/cron/score-live': [
-    '0 18 * * 0',
-    '0 21 * * 0',
-    '0 0 * * 1',
-    '0 5 * * 1',
-    '0 5 * * 2',
-    '0 5 * * 4',
-    '0 5 * * 5',
-  ],
 };
 
 /**
@@ -312,16 +297,11 @@ const BACKWARD: {
   waivers?: true;
 }[] = [
   { job: '/api/cron/score-provisional', ledger: 'score-provisional', scores: 'provisional' },
-  { job: '/api/cron/wrap', ledger: 'wrap' },
-  { job: '/api/cron/waiver-bids', ledger: 'waiver-bids' },
-  { job: '/api/cron/waiver-resolve', ledger: 'waiver-resolve', waivers: true },
   { job: '/api/cron/score-final', ledger: 'score-final', scores: 'final' },
-];
+]
 
 /** Forward-looking jobs: keyed to the next week with a kickoff still ahead. */
 const FORWARD: { job: string; ledger: string; firings: Firing[] }[] = [
-  { job: '/api/cron/lineups', ledger: 'lineups', firings: LINEUP_FIRINGS },
-  { job: '/api/cron/weekend-guide', ledger: 'weekend-guide', firings: WEEKEND_GUIDE_FIRINGS },
   { job: '/api/cron/picks', ledger: 'picks', firings: PICKS_FIRINGS },
 ];
 
@@ -346,7 +326,9 @@ export async function checkHealth(
   jobs.push(await checkIngest(db, now));
 
   // --- backward-looking ---------------------------------------------------
-  const scoredWeek = await resolveScoringWeek(db, season, now);
+  // The NFL calendar: past the league's last week the scoring jobs still run, ingesting
+  // stats for the picks (see `ingestNflOnlyWeek`).
+  const scoredWeek = await resolveScoringWeek(db, season, now, 'nfl');
   const weekOverAt = scoredWeek === null ? null : await weekCompletedAt(db, season, scoredWeek);
 
   for (const { job, ledger, scores, waivers } of BACKWARD) {
@@ -367,7 +349,9 @@ export async function checkHealth(
       continue;
     }
     const run = scores
-      ? await scoresAsRun(db, seasonId, scoredWeek, scores)
+      ? scoredWeek > LAST_LEAGUE_WEEK
+        ? await statsAsRun(db, season, scoredWeek, scores)
+        : await scoresAsRun(db, seasonId, scoredWeek, scores)
       : waivers
         ? await waiversAsRun(db, seasonId, scoredWeek, runFor('waiver-bids', scoredWeek))
         : runFor(ledger, scoredWeek);
@@ -375,7 +359,7 @@ export async function checkHealth(
   }
 
   // --- forward-looking ----------------------------------------------------
-  const upcoming = await resolveUpcomingWeek(db, season, { now });
+  const upcoming = await resolveUpcomingWeek(db, season, { now, through: 'nfl' });
 
   for (const { job, ledger, firings } of FORWARD) {
     if (!upcoming.ok) {
@@ -412,11 +396,6 @@ export async function checkHealth(
     jobs.push(judgeRun(job, upcoming.week, hoursAfter(firing, GRACE_HOURS), now, runFor(ledger, upcoming.week)));
   }
 
-  // --- live scores --------------------------------------------------------
-  jobs.push(await checkLive(db, seasonId, season, now));
-
-  // --- social -------------------------------------------------------------
-  jobs.push(await checkSocial(db, seasonId, now));
 
   const healthy = !jobs.some((j) => j.state === 'late' || j.state === 'stuck');
   return { checkedAt: now.toISOString(), season, healthy, jobs };
@@ -443,6 +422,30 @@ async function scoresAsRun(
     .limit(1);
   if (error) throw new Error(`lineup_scores: ${error.message}`);
   const newest = data?.[0]?.created_at as string | undefined;
+  if (!newest) return undefined;
+  return { job: `score-${status}`, week, status: 'completed', started_at: newest, finished_at: newest };
+}
+
+/**
+ * A scoring job's evidence for an NFL week after the league ended, when it scores no
+ * lineup and only ingests stats: the newest `player_stats` row for the week and status.
+ */
+async function statsAsRun(
+  db: SupabaseClient,
+  season: number,
+  week: number,
+  status: 'provisional' | 'final',
+): Promise<JobRunRow | undefined> {
+  const { data, error } = await db
+    .from('player_stats')
+    .select('updated_at')
+    .eq('season', season)
+    .eq('week', week)
+    .eq('status', status)
+    .order('updated_at', { ascending: false })
+    .limit(1);
+  if (error) throw new Error(`player_stats: ${error.message}`);
+  const newest = data?.[0]?.updated_at as string | undefined;
   if (!newest) return undefined;
   return { job: `score-${status}`, week, status: 'completed', started_at: newest, finished_at: newest };
 }
@@ -579,87 +582,4 @@ async function checkIngest(db: SupabaseClient, now: Date): Promise<JobHealth> {
     };
   }
   return { job: INGEST, state: 'ok', week: null, dueBy: iso(dueBy), evidenceAt: latest, detail: `newest snapshot ${latest}` };
-}
-
-const LIVE = '/api/cron/score-live';
-
-async function checkLive(
-  db: SupabaseClient,
-  seasonId: string,
-  season: number,
-  now: Date,
-): Promise<JobHealth> {
-  // The live job's own stopping condition, asked the same way it asks it. A week that
-  // has been officially scored returns null here, and that is `idle`, not late.
-  const week = await resolveLiveWeek(db, seasonId, season, now);
-  if (week === null) {
-    return {
-      job: LIVE,
-      state: 'idle',
-      week: null,
-      dueBy: null,
-      evidenceAt: null,
-      detail: 'no week is both under way and unscored',
-    };
-  }
-
-  const firing = lastFiringAtOrBefore(now, firingsFor(LIVE));
-  const dueBy = firing ? hoursAfter(firing, GRACE_HOURS) : null;
-
-  const { data, error } = await db
-    .from('live_scores')
-    .select('computed_at')
-    .eq('week', week)
-    .order('computed_at', { ascending: false })
-    .limit(1);
-  if (error) throw new Error(`live_scores: ${error.message}`);
-  const latest = data?.[0]?.computed_at as string | undefined;
-
-  if (!dueBy || now <= dueBy) {
-    return { job: LIVE, state: 'idle', week, dueBy: iso(dueBy), evidenceAt: latest ?? null, detail: `week ${week} under way; next deadline ${iso(dueBy)}` };
-  }
-  if (latest && new Date(latest) >= firing!) {
-    return { job: LIVE, state: 'ok', week, dueBy: iso(dueBy), evidenceAt: latest, detail: `week ${week} refreshed at ${latest}` };
-  }
-  return {
-    job: LIVE,
-    state: 'late',
-    week,
-    dueBy: iso(dueBy),
-    evidenceAt: latest ?? null,
-    detail:
-      `week ${week} is under way but live_scores has nothing since the ${iso(firing)} firing. ` +
-      'Nothing authoritative depends on this — the site just stops moving.',
-  };
-}
-
-const SOCIAL = '/api/cron/social';
-
-async function checkSocial(db: SupabaseClient, seasonId: string, now: Date): Promise<JobHealth> {
-  const { data, error } = await db
-    .from('social_posts')
-    .select('dedupe_key, status, auto_eligible, updated_at')
-    .eq('season_id', seasonId)
-    .eq('status', 'draft')
-    .eq('auto_eligible', true)
-    .order('updated_at', { ascending: true });
-  if (error) throw new Error(`social_posts: ${error.message}`);
-
-  const stale = (data ?? []).filter(
-    (r) => now.getTime() - new Date(r.updated_at as string).getTime() > SOCIAL_STUCK_HOURS * 3_600_000,
-  );
-
-  if (stale.length > 0) {
-    return {
-      job: SOCIAL,
-      state: 'stuck',
-      week: null,
-      dueBy: null,
-      evidenceAt: stale[0].updated_at as string,
-      detail:
-        `${stale.length} post(s) cleared to send have sat undelivered for over ` +
-        `${SOCIAL_STUCK_HOURS}h, oldest ${stale[0].dedupe_key}. Composing works; releasing does not.`,
-    };
-  }
-  return { job: SOCIAL, state: 'unverifiable', week: null, dueBy: null, evidenceAt: null, detail: SOCIAL_NOTE };
 }
