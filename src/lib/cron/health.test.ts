@@ -87,9 +87,9 @@ describe('firing arithmetic', () => {
   });
 
   it('picks the earliest across several firings of one job', () => {
-    // score-live fires Sunday 18:00 and 21:00; from Sunday noon the next is 18:00.
-    const at = firstFiringAtOrAfter(new Date('2026-09-13T12:00:00Z'), firingsFor('/api/cron/score-live'));
-    expect(at?.toISOString()).toBe('2026-09-13T18:00:00.000Z');
+    // picks fires Wednesday and Thursday 17:00; from Wednesday noon the next is Wednesday.
+    const at = firstFiringAtOrAfter(new Date('2026-09-09T12:00:00Z'), firingsFor('/api/cron/picks'));
+    expect(at?.toISOString()).toBe('2026-09-09T17:00:00.000Z');
   });
 });
 

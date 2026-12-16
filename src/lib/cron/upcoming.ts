@@ -15,7 +15,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { LAST_LEAGUE_WEEK } from '@/lib/engine/bracket';
+import { weekCap, type WeekBound } from '@/lib/engine/bracket';
 
 /**
  * How far ahead of kickoff a weekly job may legitimately run.
@@ -50,13 +50,14 @@ export async function upcomingWeek(
   db: SupabaseClient,
   season: number,
   now = new Date(),
+  through: WeekBound = 'league',
 ): Promise<UpcomingWeek | null> {
   const { data, error } = await db
     .from('nfl_games')
     .select('week, kickoff_at')
     .eq('season', season)
     .eq('season_type', 'regular')
-    .lte('week', LAST_LEAGUE_WEEK)
+    .lte('week', weekCap(through))
     .gt('kickoff_at', now.toISOString())
     .order('kickoff_at', { ascending: true })
     .limit(1);
@@ -213,9 +214,9 @@ export type UpcomingWeekResult =
 export async function resolveUpcomingWeek(
   db: SupabaseClient,
   season: number,
-  options: { maxLeadDays?: number; now?: Date } = {},
+  options: { maxLeadDays?: number; now?: Date; through?: WeekBound } = {},
 ): Promise<UpcomingWeekResult> {
-  const upcoming = await upcomingWeek(db, season, options.now ?? new Date());
+  const upcoming = await upcomingWeek(db, season, options.now ?? new Date(), options.through);
   if (!upcoming) {
     return { ok: false, reason: 'no regular-season week has a kickoff still ahead of it' };
   }

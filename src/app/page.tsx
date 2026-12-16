@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { COHORT, STARTERS_COUNT } from '@/lib/config/league';
+import { COHORT, LEAGUE, STARTERS_COUNT } from '@/lib/config/league';
 import { formatDate, getAllPosts } from '@/lib/blog/posts';
 import { loadCurrentWeek, loadSeasonSnapshot } from '@/lib/site/results';
 import { Scoreboard } from '@/components/Scoreboard';
@@ -178,8 +178,19 @@ export default async function Home() {
                 <div className="panel">
                   <h2>{snapshot.champion} wins the {snapshot.season} title</h2>
                   <p className="sub">
-                    Won on a two-game bracket. The table below is the fourteen-week answer to
-                    which model managed best, and the two are allowed to disagree.
+                    {LEAGUE.playoffsCancelled ? (
+                      <>
+                        Won on the fourteen-week regular season. The playoffs were never
+                        played: the project wound down after week 14, so the top of the table
+                        is the result. The NFL picks run on to the end of the NFL regular
+                        season. <Link href="/methodology#season-end">Why</Link>.
+                      </>
+                    ) : (
+                      <>
+                        Won on a two-game bracket. The table below is the fourteen-week answer
+                        to which model managed best, and the two are allowed to disagree.
+                      </>
+                    )}
                   </p>
                 </div>
               </>
@@ -188,8 +199,10 @@ export default async function Home() {
             <div className="yard" />
             <h2>Standings</h2>
             <p className="sub">
-              Through week {snapshot.throughWeek} · head-to-head ranks · top {snapshot.playoffSpots}{' '}
-              make the playoffs
+              Through week {snapshot.throughWeek} · head-to-head ranks ·{' '}
+              {LEAGUE.playoffsCancelled
+                ? 'final: the season ended after the regular season'
+                : `top ${snapshot.playoffSpots} make the playoffs`}
               {projected && ` · "if" is week ${current!.week} as it stands right now`}
             </p>
 

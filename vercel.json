@@ -10,28 +10,8 @@
       "schedule": "0 14 * * 2"
     },
     {
-      "path": "/api/cron/wrap",
-      "schedule": "0 15 * * 2"
-    },
-    {
-      "path": "/api/cron/waiver-bids",
-      "schedule": "0 16 * * 2"
-    },
-    {
-      "path": "/api/cron/waiver-resolve",
-      "schedule": "0 16 * * 3"
-    },
-    {
       "path": "/api/cron/score-final",
       "schedule": "0 15 * * 4"
-    },
-    {
-      "path": "/api/cron/lineups",
-      "schedule": "0 16 * * 3"
-    },
-    {
-      "path": "/api/cron/lineups",
-      "schedule": "0 16 * * 4"
     },
     {
       "path": "/api/cron/picks",
@@ -40,46 +20,6 @@
     {
       "path": "/api/cron/picks",
       "schedule": "0 17 * * 4"
-    },
-    {
-      "path": "/api/cron/weekend-guide",
-      "schedule": "0 18 * * 3"
-    },
-    {
-      "path": "/api/cron/weekend-guide",
-      "schedule": "0 18 * * 4"
-    },
-    {
-      "path": "/api/cron/social",
-      "schedule": "0 20 * * *"
-    },
-    {
-      "path": "/api/cron/score-live",
-      "schedule": "0 18 * * 0"
-    },
-    {
-      "path": "/api/cron/score-live",
-      "schedule": "0 21 * * 0"
-    },
-    {
-      "path": "/api/cron/score-live",
-      "schedule": "0 0 * * 1"
-    },
-    {
-      "path": "/api/cron/score-live",
-      "schedule": "0 5 * * 1"
-    },
-    {
-      "path": "/api/cron/score-live",
-      "schedule": "0 5 * * 2"
-    },
-    {
-      "path": "/api/cron/score-live",
-      "schedule": "0 5 * * 4"
-    },
-    {
-      "path": "/api/cron/score-live",
-      "schedule": "0 5 * * 5"
     }
   ]
 }

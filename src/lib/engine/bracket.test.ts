@@ -13,6 +13,7 @@ import {
   seedField,
   semifinalGames,
   SEMIFINAL_WEEK,
+  weekCap,
 } from './bracket';
 
 const TEAMS = ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8'];
@@ -32,17 +33,28 @@ function ladder(): StandingInput[] {
 
 const points = (entries: Record<string, number>) => new Map(Object.entries(entries));
 
-describe('playoff weeks are reachable at all', () => {
-  it('bounds the season at the final, not at week 14', () => {
-    expect(LAST_LEAGUE_WEEK).toBe(FINAL_WEEK);
-    expect(LAST_LEAGUE_WEEK).toBeGreaterThan(LEAGUE.regularSeasonWeeks);
+describe('where the league stops', () => {
+  it('stops at the final while the playoffs are on, at week 14 once they are cancelled', () => {
+    if (LEAGUE.playoffsCancelled) {
+      expect(LAST_LEAGUE_WEEK).toBe(LEAGUE.regularSeasonWeeks);
+    } else {
+      expect(LAST_LEAGUE_WEEK).toBe(FINAL_WEEK);
+      expect(LAST_LEAGUE_WEEK).toBeGreaterThan(LEAGUE.regularSeasonWeeks);
+    }
   });
 
-  it('knows which weeks are playoff weeks', () => {
+  it('knows which weeks are playoff weeks — none, once the playoffs are cancelled', () => {
     expect(isPlayoffWeek(LEAGUE.regularSeasonWeeks)).toBe(false);
-    expect(isPlayoffWeek(SEMIFINAL_WEEK)).toBe(true);
-    expect(isPlayoffWeek(FINAL_WEEK)).toBe(true);
+    expect(isPlayoffWeek(SEMIFINAL_WEEK)).toBe(!LEAGUE.playoffsCancelled);
+    expect(isPlayoffWeek(FINAL_WEEK)).toBe(!LEAGUE.playoffsCancelled);
     expect(isPlayoffWeek(17)).toBe(false);
+  });
+
+  it('lets the NFL calendar run past the league for the picks', () => {
+    expect(weekCap('league')).toBe(LAST_LEAGUE_WEEK);
+    // NFL week 18 must be reachable whatever week the league stopped at, or the last
+    // weeks of the bankroll are never picked and their bets never settle.
+    expect(weekCap('nfl')).toBeGreaterThanOrEqual(18);
   });
 });
 

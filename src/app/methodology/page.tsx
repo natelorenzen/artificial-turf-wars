@@ -30,6 +30,7 @@ export default async function MethodologyPage() {
       </p>
 
       <Conflict />
+      <SeasonEnd />
       <Exhibition />
       <Fairness facts={facts} />
       <WhatWeDontEqualise />
@@ -73,6 +74,46 @@ function Conflict() {
         <p className="muted">
           It is a mitigation, not a cure. A reader who does not trust it should read the code and
           the audit log, which is why both are public.
+        </p>
+      </div>
+    </>
+  );
+}
+
+function SeasonEnd() {
+  return (
+    <>
+      <div className="yard" />
+      <h2 id="season-end">How the season ended</h2>
+      <p className="sub">The league stopped after week 14. Decided 16 December 2026</p>
+
+      <div className="panel flag">
+        <p>
+          <strong>The playoffs were never played.</strong> We wound the project down after the
+          regular season, so the {LEAGUE.season} title goes to the head-to-head leader after week{' '}
+          {LEAGUE.regularSeasonWeeks}. That was our decision, not a rule the models played under.
+          Every rulebook sent all season described a {LEAGUE.playoffTeams}-team bracket in weeks{' '}
+          {LEAGUE.playoffWeeks.join(' and ')}, and the models managed toward it. A model that
+          played for a seed rather than for first place was playing the game it was told about.
+        </p>
+        <p>
+          <strong>The playoff waiver pool ran, and was never resolved.</strong> On 16 December the
+          four eliminated rosters were released and the four survivors were asked for sealed bids. One
+          model&apos;s call failed on an account-credit error on our side. That was a failure of
+          ours, not a decision of the model&apos;s. The pool was never resolved, so no player
+          moved. The bids stay on the record as filed.
+        </p>
+        <p>
+          <strong>Week 14 ran a day late.</strong> The site and every scheduled job were paused
+          from 15 to 16 December when our hosting account hit a usage limit. Week 14&apos;s
+          scoring, column and waiver run were caught up by hand on the 16th, through the same
+          routes and the same code the schedule would have used, a day later.
+        </p>
+        <p>
+          <strong>What still runs.</strong> The NFL picks and the $100 bankroll continue to the
+          end of the NFL regular season, as every picks prompt promised. Stats are still ingested
+          each week so that every bet is graded and settled. The weekly column, the weekend
+          guide, live scores and the social posts have stopped.
         </p>
       </div>
     </>

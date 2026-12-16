@@ -151,6 +151,17 @@ export const LEAGUE = {
   budgetTotal: 100,
   regularSeasonWeeks: 14,
   playoffWeeks: [15, 16] as const,
+  /**
+   * The 2026 season ENDED after week 14 — an operator decision taken 16 December 2026
+   * when the project was wound down, not a rule the models played under. The playoff
+   * weeks above stay as they were because they are what every rulebook sent all season
+   * said; this flag is what the engine obeys. With it set, the regular-season leader is
+   * the champion, no playoff week is ever scored, and no league job acts past week 14.
+   *
+   * The NFL picks bankroll is NOT the league and is not affected: it runs to the end
+   * of the NFL regular season as every picks prompt promised. Disclosed on /methodology.
+   */
+  playoffsCancelled: true,
   playoffTeams: 4,
   /**
    * SPEC §14.5 — after Week 14 the eliminated teams' rosters are released into a
