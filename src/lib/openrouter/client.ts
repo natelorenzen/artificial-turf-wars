@@ -76,6 +76,11 @@ export interface CallResult<T> {
    * and are published as such rather than counted against it.
    */
   salvagedFromTruncation?: boolean;
+  /**
+   * True when the caller's `deadline` passed before an answer arrived. Ours, not the
+   * model's: the job it ran in had to finish, so we stopped waiting.
+   */
+  timedOut?: boolean;
   retryCount: number;
   latencyMs: number;
   /**
@@ -151,12 +156,13 @@ async function postOnce(
   systemPrompt: string,
   userPrompt: string,
   maxOutputTokens: number,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<{ body: OpenRouterResponse; status: number }> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) throw new Error('OPENROUTER_API_KEY is not set');
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(ENDPOINT, {
       method: 'POST',
@@ -237,6 +243,16 @@ export interface CallOptions<T> {
    * comfortably have afforded the actual usage.
    */
   maxOutputTokens?: number;
+  /**
+   * Epoch ms after which this call gives up, mid-request included. For a caller that
+   * runs inside a function with a hard ceiling and cannot wait out `REQUEST_TIMEOUT_MS`
+   * — the weekend guide, whose takes are commentary rather than league decisions.
+   *
+   * League decisions never pass one. A deadline only binds on the models that think
+   * longest, so on a decision that counts it would delete exactly what is measured
+   * (see `REQUEST_TIMEOUT_MS`).
+   */
+  deadline?: number;
 }
 
 /**
@@ -254,6 +270,7 @@ export async function callModel<T>(options: CallOptions<T>): Promise<CallResult<
     salvageSchema,
     providerRetries = 3,
     maxOutputTokens = LEAGUE.maxOutputTokens,
+    deadline,
   } = options;
 
   const started = Date.now();
@@ -265,7 +282,8 @@ export async function callModel<T>(options: CallOptions<T>): Promise<CallResult<
 
   /** True once this call has spent its whole wall-clock budget. Never interrupts a
    *  request already in flight — only stops another one being started. */
-  const outOfBudget = () => Date.now() - started > CALL_BUDGET_MS;
+  const pastDeadline = () => deadline !== undefined && Date.now() >= deadline;
+  const outOfBudget = () => Date.now() - started > CALL_BUDGET_MS || pastDeadline();
 
   for (let attempt = 0; attempt <= parseRetries; attempt++) {
     if (attempt > 0) {
@@ -282,8 +300,11 @@ export async function callModel<T>(options: CallOptions<T>): Promise<CallResult<
         retryCount++;
         await sleep(1000 * 2 ** providerAttempt);
       }
+      const timeoutMs =
+        deadline === undefined ? REQUEST_TIMEOUT_MS : Math.min(REQUEST_TIMEOUT_MS, deadline - Date.now());
+      if (timeoutMs <= 0) break;
       try {
-        body = (await postOnce(openrouterId, systemPrompt, userPrompt, maxOutputTokens)).body;
+        body = (await postOnce(openrouterId, systemPrompt, userPrompt, maxOutputTokens, timeoutMs)).body;
         providerError = null;
         break;
       } catch (err) {
@@ -296,12 +317,17 @@ export async function callModel<T>(options: CallOptions<T>): Promise<CallResult<
     }
 
     if (!body) {
+      const timedOut = pastDeadline();
       return {
         ok: false,
         parsed: null,
         rawResponse: lastRaw,
-        validationError: providerError instanceof Error ? providerError.message : String(providerError),
-        providerFailure: true,
+        validationError: timedOut
+          ? `no answer by the caller's deadline, ${Math.round((deadline! - started) / 1000)}s after the call began`
+          : providerError instanceof Error ? providerError.message : String(providerError),
+        // A deadline is our limit, not the provider's outage.
+        providerFailure: !timedOut,
+        timedOut,
         retryCount,
         latencyMs: Date.now() - started,
         finishReason,

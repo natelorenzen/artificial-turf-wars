@@ -96,6 +96,8 @@ export async function takesForGame(
   week: number,
   cohort: CohortEntry[],
   forbiddenNames: readonly string[],
+  /** Epoch ms. A take not back by then is recorded as timed out; see `callModel`. */
+  deadline?: number,
 ): Promise<TakeResult[]> {
   const data = gameDataBlock(context, week);
   const serialized = JSON.stringify(data);
@@ -125,6 +127,7 @@ export async function takesForGame(
         userPrompt,
         schema: gameTakeSchema,
         maxOutputTokens: LEAGUE.maxOutputTokens,
+        deadline,
       });
 
       const citations = call.parsed
@@ -138,7 +141,9 @@ export async function takesForGame(
         openrouterId: model.openrouterId,
         gameKey: context.fixture.gameKey,
         take: call.parsed,
-        raw: call.rawResponse,
+        // A timed-out take has no response to keep, so the reason is kept in its place
+        // and the gap is visible in the published data rather than an empty row.
+        raw: call.timedOut ? `[timed out] ${call.validationError}` : call.rawResponse,
         valid: call.ok,
         contextHash,
         citedFields: citations.citedFields,
@@ -243,7 +248,7 @@ export function guideToMarkdown(guide: WeekendGuide): string {
     .join('\n\n');
 }
 
-export async function writeGuide(input: WriterInput): Promise<GuideResult> {
+export async function writeGuide(input: WriterInput, deadline?: number): Promise<GuideResult> {
   const factsPacketHash = stableHash(input);
 
   const userPrompt = [
@@ -269,6 +274,7 @@ export async function writeGuide(input: WriterInput): Promise<GuideResult> {
     // already stored and paid for, and it is by far the cheapest call in the job.
     // Retrying it harder than the league default is the right trade.
     parseRetries: 5,
+    deadline,
   });
 
   return {
